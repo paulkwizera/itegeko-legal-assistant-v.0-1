@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Finish signing up — Itegeko</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_version('css/style.css') }}">
+</head>
+<body class="auth-body">
+    <div class="auth-card">
+        <div class="auth-logo">
+            <div class="logo-emblem">⚖</div>
+            <div class="auth-title">Itegeko</div>
+        </div>
+        <p class="auth-sub">One more step to finish creating your account.</p>
+
+        {% if error %}<div class="auth-error">{{ error }}</div>{% endif %}
+
+        <div class="google-account-notice">
+            <div class="google-account-avatar" aria-hidden="true">{{ (name or '?')[0]|upper }}</div>
+            <div>
+                <div class="google-account-name">{{ name }}</div>
+                <div class="google-account-email">{{ email }}</div>
+            </div>
+        </div>
+
+        <form method="POST" class="auth-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <label class="consent-field">
+                <input type="checkbox" name="terms_accepted" required>
+                <span>I agree to the <a href="{{ url_for('terms') }}" target="_blank">Terms of Service</a> and <a href="{{ url_for('privacy') }}" target="_blank">Privacy Policy</a>.</span>
+            </label>
+            <label class="consent-field">
+                <input type="checkbox" name="marketing_consent">
+                <span>I'd like to receive occasional emails about new features and offers.</span>
+            </label>
+            <label class="consent-field">
+                <input type="checkbox" name="training_consent">
+                <span>I agree that my conversations may be used to help improve and train Itegeko's AI models in the future.</span>
+            </label>
+
+            <button type="submit" class="auth-submit">Create account</button>
+        </form>
+        <p class="auth-legal">By continuing you agree to get general legal information only — not advice from a licensed advocate.</p>
+
+        <p class="auth-switch"><a href="{{ url_for('auth.login') }}">Cancel and go back</a></p>
+    </div>
+</body>
+</html>

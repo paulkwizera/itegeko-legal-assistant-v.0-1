@@ -19,6 +19,11 @@
 
         {% if error %}<div class="auth-error">{{ error }}</div>{% endif %}
 
+        {% if google_client_id %}
+        <div class="google-btn-wrap" id="googleSignInBtn"></div>
+        <div class="auth-divider"><span>or</span></div>
+        {% endif %}
+
         <form method="POST" class="auth-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label>Email
@@ -39,5 +44,33 @@
         <p class="auth-switch"><a href="{{ url_for('auth_email.forgot_password') }}">Forgot your password?</a></p>
         <p class="auth-switch">Don't have an account? <a href="{{ url_for('auth.signup') }}">Sign up</a></p>
     </div>
+
+    {% if google_client_id %}
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script>
+        function handleGoogleCredential(response) {
+            fetch('/auth/google', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token() }}' },
+                body: JSON.stringify({ credential: response.credential })
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.redirect) { window.location.href = data.redirect; }
+                else { alert(data.error || 'Google sign-in failed. Please try again.'); }
+            })
+            .catch(() => alert('Could not reach the server. Please try again.'));
+        }
+        window.addEventListener('load', () => {
+            if (window.google && google.accounts && google.accounts.id) {
+                google.accounts.id.initialize({ client_id: '{{ google_client_id }}', callback: handleGoogleCredential });
+                google.accounts.id.renderButton(
+                    document.getElementById('googleSignInBtn'),
+                    { theme: 'filled_black', size: 'large', width: 300, text: 'signin_with' }
+                );
+            }
+        });
+    </script>
+    {% endif %}
 </body>
 </html>

@@ -16,6 +16,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, send_f
 
 import gazette
 import firms
+import auth_email
 from auth import admin_required
 
 logger = logging.getLogger("itegeko.admin")
@@ -133,3 +134,53 @@ def delete_firm():
     if firm_id:
         firms.delete_firm(firm_id)
     return redirect(url_for("admin.list_firms"))
+
+
+# ---------------------------------------------------------------------------
+# Email diagnostics -- lets an admin actually see why SMTP isn't working
+# instead of only finding out via server logs. Password reset/verification
+# deliberately never reveal send failures to the end user (security), so
+# this is the one place a real error message surfaces at all.
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/email", methods=["GET"])
+@admin_required
+def email_diagnostics():
+    return render_template(
+        "admin_email.html",
+        email_configured=auth_email.is_email_configured(),
+        smtp_host=auth_email.SMTP_HOST,
+        smtp_port=auth_email.SMTP_PORT,
+        smtp_user=auth_email.SMTP_USER,
+        smtp_from=auth_email.SMTP_FROM,
+    )
+
+
+@admin_bp.route("/email/test", methods=["POST"])
+@admin_required
+def send_test_email():
+    to_email = (request.form.get("to_email") or "").strip()
+    ctx = dict(
+        email_configured=auth_email.is_email_configured(),
+        smtp_host=auth_email.SMTP_HOST,
+        smtp_port=auth_email.SMTP_PORT,
+        smtp_user=auth_email.SMTP_USER,
+        smtp_from=auth_email.SMTP_FROM,
+    )
+    if not to_email:
+        return render_template("admin_email.html", test_error="Enter an email address to send the test to.", **ctx)
+    if not auth_email.is_email_configured():
+        return render_template("admin_email.html", test_error="SMTP isn't configured (SMTP_HOST/SMTP_USER/SMTP_PASS missing).", **ctx)
+    try:
+        auth_email._send_email(
+            to_email,
+            "Itegeko SMTP test",
+            "<p>If you're reading this, your SMTP configuration works.</p>",
+        )
+    except Exception as e:
+        # Deliberately shown in full to the admin (not to end users) --
+        # this is exactly the error smtplib raised, e.g. authentication
+        # failure, wrong port, connection refused/timeout, etc.
+        logger.exception("Test email failed")
+        return render_template("admin_email.html", test_error=f"{type(e).__name__}: {e}", **ctx)
+    return render_template("admin_email.html", test_success=f"Test email sent to {to_email}. Check its inbox (and spam folder).", **ctx)

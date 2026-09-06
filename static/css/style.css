@@ -30,7 +30,20 @@ body {
     font-family: 'Inter', 'Google Sans', sans-serif;
     background: var(--bg);
     color: var(--text-primary);
-    height: 100vh;
+}
+
+/* Only the main chat page needs a fixed, non-scrolling viewport (sidebar +
+   main as a flex row, each with its own internal scroll areas) -- every
+   other page (auth, admin, lawyers, settings, terms/privacy, etc.) is a
+   normal page that should scroll like any other when its content is
+   taller than the screen. This used to be set on the bare `body` element
+   and silently broke scrolling on every one of those other pages. */
+.chat-body {
+    height: 100vh;  /* fallback for browsers without dvh support */
+    height: 100dvh; /* the real fix: recalculates as mobile browser
+                        toolbars show/hide, so the composer at the bottom
+                        of this layout never ends up sitting behind the
+                        browser's own UI or the gesture-nav bar */
     display: flex;
     overflow: hidden;
 }
@@ -415,7 +428,7 @@ body {
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    padding: 10px 20px 18px;
+    padding: 10px 20px calc(18px + env(safe-area-inset-bottom, 0px));
 }
 
 /* ── Responsive ────────────────────────────────────── */
@@ -433,7 +446,7 @@ body {
     .user-bubble { max-width: 88%; font-size: 0.88rem; }
     .bot-text { font-size: 0.88rem; }
     .composer-wrap { max-width: 100%; }
-    .bottom-composer { padding: 8px 12px 14px; }
+    .bottom-composer { padding: 8px 12px calc(14px + env(safe-area-inset-bottom, 0px)); }
 
     .mobile-menu-btn { display: flex; }
 
@@ -492,7 +505,8 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 100vh;
+    min-height: 100vh;
+    padding: 24px 0;
     background:
         radial-gradient(ellipse 900px 500px at 50% 38%, var(--glow-1), transparent 65%),
         radial-gradient(ellipse 700px 400px at 65% 55%, var(--glow-2), transparent 70%),
@@ -1468,3 +1482,77 @@ a.firm-contact-row:hover { color: var(--gold-light); }
 .legal-page h2:first-of-type { margin-top: 4px; }
 .legal-page p { font-size: 0.84rem; color: var(--text-secondary); line-height: 1.65; margin: 0 0 4px; }
 .legal-page a { color: var(--gold-light); }
+
+/* ── Attach popup menu (the composer's "+" button) ── */
+.attach-menu-wrap { position: relative; }
+.attach-menu {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 8px); left: 0;
+    min-width: 170px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+    padding: 6px;
+    flex-direction: column;
+    gap: 1px;
+    z-index: 30;
+    animation: msgIn .16s cubic-bezier(0.16,1,0.3,1) both;
+}
+.attach-menu.open { display: flex; }
+.attach-menu button {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: none;
+    background: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.84rem;
+    text-align: left;
+    cursor: pointer;
+}
+.attach-menu button:hover { background: var(--sidebar-hover); }
+.attach-menu span { font-size: 1rem; }
+
+/* ── "Sign in with Google" ────────────────────────── */
+.google-btn-wrap { display: flex; justify-content: center; margin-bottom: 2px; }
+.auth-divider {
+    display: flex; align-items: center;
+    gap: 12px;
+    margin: 2px 0;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+.auth-divider::before, .auth-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+}
+.google-account-notice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--sidebar-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 4px;
+}
+.google-account-avatar {
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #c9a84c, #e8c96d);
+    color: #14171c;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+.google-account-notice div { min-width: 0; }
+.google-account-name { font-size: 0.86rem; font-weight: 600; color: var(--text-primary); }
+.google-account-email { font-size: 0.76rem; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

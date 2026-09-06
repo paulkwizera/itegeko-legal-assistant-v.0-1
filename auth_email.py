@@ -39,17 +39,29 @@ def is_email_configured():
 
 
 def _send_email(to_email, subject, html_body):
-    """Send an email via SMTP. Raises on failure."""
+    """Send an email via SMTP. Raises on failure -- callers decide whether
+    to surface that (e.g. the admin test-email tool) or swallow it (e.g.
+    password reset, which must never reveal whether an email exists)."""
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = SMTP_FROM
     msg["To"] = to_email
     msg.attach(MIMEText(html_body, "html"))
 
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT) as server:
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASS)
-        server.send_message(msg)
+    # Port 465 is implicit TLS from the first byte (needs SMTP_SSL); 587
+    # (and most others) is plaintext-then-upgrade (STARTTLS on plain SMTP).
+    # Using the wrong one for a given port is a common misconfiguration and
+    # fails in ways that don't clearly say "wrong port" -- picking the
+    # right method automatically avoids that whole class of mistake.
+    if SMTP_PORT == 465:
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+            server.login(SMTP_USER, SMTP_PASS)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+            server.starttls()
+            server.login(SMTP_USER, SMTP_PASS)
+            server.send_message(msg)
 
 
 def _generate_token(user_id, token_type):

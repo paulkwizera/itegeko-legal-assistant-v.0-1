@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Email Diagnostics — Itegeko Admin</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_version('css/style.css') }}">
+</head>
+<body class="admin-body">
+    <div class="admin-wrap">
+        <div class="admin-header">
+            <div class="admin-title">Email Diagnostics</div>
+            <a href="{{ url_for('home') }}" class="admin-back">&larr; Back to Itegeko</a>
+        </div>
+
+        <div class="admin-card">
+            <div class="admin-card-title">Current configuration</div>
+            {% if email_configured %}
+            <p class="pricing-current" style="margin:0;">✓ SMTP is configured</p>
+            {% else %}
+            <p class="auth-error" style="margin:0;">Not configured -- SMTP_HOST, SMTP_USER, and SMTP_PASS must all be set.</p>
+            {% endif %}
+            <table class="admin-table" style="margin-top:8px;">
+                <tbody>
+                    <tr><td>SMTP_HOST</td><td>{{ smtp_host or '(not set)' }}</td></tr>
+                    <tr><td>SMTP_PORT</td><td>{{ smtp_port }}{% if smtp_port == 465 %} (implicit SSL){% else %} (STARTTLS){% endif %}</td></tr>
+                    <tr><td>SMTP_USER</td><td>{{ smtp_user or '(not set)' }}</td></tr>
+                    <tr><td>SMTP_FROM</td><td>{{ smtp_from or '(not set)' }}</td></tr>
+                    <tr><td>SMTP_PASS</td><td>{{ '••••••••' if smtp_user else '(not set)' }}</td></tr>
+                </tbody>
+            </table>
+            <p class="admin-hint">These come from environment variables and can only be changed by redeploying with new values -- this page can't edit them.</p>
+        </div>
+
+        <div class="admin-card">
+            <div class="admin-card-title">Send a test email</div>
+            {% if test_error %}<div class="auth-error">{{ test_error }}</div>{% endif %}
+            {% if test_success %}<div class="auth-success">{{ test_success }}</div>{% endif %}
+            <form method="POST" action="{{ url_for('admin.send_test_email') }}" class="admin-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label>Send test email to
+                    <input type="email" name="to_email" required placeholder="you@example.com">
+                </label>
+                <button type="submit" class="auth-submit">Send test</button>
+            </form>
+            <p class="admin-hint">Unlike password reset (which never reveals whether sending succeeded, for security), this shows the exact error smtplib raised -- wrong password, wrong port, connection refused, etc.</p>
+        </div>
+    </div>
+</body>
+</html>

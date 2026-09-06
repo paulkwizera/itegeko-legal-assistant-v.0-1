@@ -227,6 +227,61 @@ not when or whether it's sent.
 `templates/lawyers.html`, `templates/terms.html`, `templates/privacy.html`,
 `static/js/auth.js`.
 
+## Third round: scroll bug, attach menu redesign, SMTP fixes, Google sign-in
+
+**Scroll was broken on every page except the chat itself** — root cause
+was a single global rule (`body { height: 100vh; overflow: hidden; }`)
+written for the chat page's fixed sidebar layout, but living on the bare
+`body` selector that every page shares. Login, signup, pricing, the
+lawyer directory, both admin pages, settings, profile, terms, privacy —
+none of them could scroll past one screenful. Moved that rule to a new
+`.chat-body` class applied only to `index.html`; every other page now
+scrolls like a normal page. `auth-body` (login/signup) also switched
+from a fixed `height: 100vh` to `min-height`, so a tall card (e.g. the
+new consent checkboxes) doesn't fight the layout.
+
+**Attach button redesign** — removed the separate paperclip icon
+entirely. The composer's "+" (previously only "Legal areas") now opens a
+small popup menu with "Add photo" and "Add file" — clicking either
+immediately opens the right file picker (photos filtered to image types,
+"file" covering PDF and audio). "Legal areas" is still reachable from the
+sidebar nav item, just no longer duplicated in the composer.
+
+**SMTP fixes** — found two real bugs while looking into "I added SMTP but
+don't get the email": (1) the code always used STARTTLS regardless of
+port, which fails on port 465 (implicit SSL) -- it now picks the correct
+connection method automatically based on `SMTP_PORT`; (2) there was no
+timeout on the SMTP connection, so a blocked/slow outbound connection
+could hang a request indefinitely rather than failing fast (added a 15s
+timeout). Also added `/admin/email` — a diagnostics page (admin-only)
+showing the current SMTP config and a "send test email" button that
+displays the *real* smtplib error immediately, since password reset
+deliberately never reveals send failures to end users (that's correct,
+intentional behavior for preventing email-enumeration attacks) — this
+page is the one place you can actually see what's wrong.
+
+**Sign in with Google** — added as fully optional (unset `GOOGLE_CLIENT_ID`
+and the button just doesn't render, same pattern as SMTP/payments). Uses
+Google Identity Services' ID-token flow, so only a Client ID is needed,
+no secret. An existing account (matched by email) logs straight in; a
+brand-new one is sent to a one-step page that still collects the same
+Terms/Privacy + marketing/training consent as regular signup (Google only
+verifies the email address, not agreement to anything here). A
+Google-only account has no password, so the regular login form shows a
+clear "this account uses Google -- use the button" message instead of a
+generic wrong-password error if someone tries it there. Deliberately
+**not** exempted from CSRF like the JSON chat endpoints are -- forged
+cross-site requests to an OAuth login endpoint are a known, real attack
+("login CSRF": tricking a victim's browser into authenticating as the
+*attacker's* account), so the frontend explicitly sends the CSRF token
+via header instead. See `.env.example` for the two-minute Google Cloud
+Console setup (no redirect URI needed, just an authorized JavaScript
+origin).
+
+## Files added (third round)
+
+`templates/google_signup.html`, `templates/admin_email.html`.
+
 ## How this was verified
 
 No live Gemini/MongoDB access exists in the environment this was built
@@ -267,4 +322,11 @@ Mongo-backed signup → onboarding → chat → history → rename/delete flow,
 the full attachment-limit flow against real usage data (upload 3, confirm
 the 4th is blocked, confirm Pro bypasses it), and — if you configure
 SMTP — actual email delivery for the welcome/verification email and
-password reset.
+password reset (try `/admin/email` first, it'll tell you immediately if
+something's wrong). For Google sign-in: this sandbox has no network
+access to Google's servers at all, so the ID-token verification call
+itself was never actually exercised end-to-end -- confirmed instead that
+it fails *cleanly* (catches the network error, returns a clean 400) when
+that call can't complete, and that the button correctly shows/hides
+based on `GOOGLE_CLIENT_ID`. The real flow needs testing on your actual
+deployment once you've set up the Google Cloud Console credentials.
