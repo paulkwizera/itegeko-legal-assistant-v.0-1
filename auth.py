@@ -75,6 +75,9 @@ def _log_in_user(user):
     session["is_admin"] = bool(user.get("is_admin", False))
     session["plan"] = user.get("plan", "free")
     session["email_verified"] = bool(user.get("email_verified", False))
+    # Default True (already seen) when absent -- only new signups explicitly
+    # set this False; see home() in app.py for why that matters.
+    session["tutorial_seen"] = bool(user.get("tutorial_seen", True))
     _claim_guest_history(user_id)
     return user_id
 
@@ -115,6 +118,7 @@ def signup():
             "pro_until": None,
             "onboarding_complete": False,
             "email_verified": False,
+            "tutorial_seen": False,
             "profile": {},
             "created_at": datetime.now(timezone.utc),
             "terms_accepted_at": datetime.now(timezone.utc),
@@ -132,6 +136,7 @@ def signup():
     session["is_admin"] = False
     session["plan"] = "free"
     session["email_verified"] = False
+    session["tutorial_seen"] = False
     _claim_guest_history(user_id)
 
     if auth_email.is_email_configured():
@@ -253,6 +258,7 @@ def google_signup():
             "pro_until": None,
             "onboarding_complete": False,
             "email_verified": True,  # Google already verified this address
+            "tutorial_seen": False,
             "profile": {},
             "created_at": datetime.now(timezone.utc),
             "terms_accepted_at": datetime.now(timezone.utc),

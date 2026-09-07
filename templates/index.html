@@ -204,6 +204,22 @@
     </div>
     {% endif %}
 
+    {% if show_tutorial %}
+    <div class="modal-overlay" id="tutorialModal" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle">
+        <div class="modal-card tutorial-card">
+            <button class="modal-close" id="tutorialSkipX" aria-label="Skip tutorial">×</button>
+            <div class="tutorial-icon" id="tutorialIcon" aria-hidden="true">👋</div>
+            <div class="modal-title" id="tutorialTitle">Welcome to Itegeko</div>
+            <div class="modal-body" id="tutorialBody">Let's take 30 seconds to show you around.</div>
+            <div class="tutorial-dots" id="tutorialDots"></div>
+            <div class="modal-actions">
+                <button type="button" class="auth-submit modal-primary-btn" id="tutorialNextBtn">Next</button>
+            </div>
+            <button class="modal-secondary-btn" id="tutorialSkipBtn">Skip tutorial</button>
+        </div>
+    </div>
+    {% endif %}
+
 <script>
     const IS_GUEST = {{ 'true' if is_guest else 'false' }};
 
@@ -832,6 +848,58 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeGuestModal(); });
     {% else %}
     function openGuestModal() { /* not applicable for authenticated users */ }
+    {% endif %}
+
+    // ── First-run tutorial ─────────────────────────────
+    {% if show_tutorial %}
+    const TUTORIAL_STEPS = [
+        { icon: '👋', title: 'Welcome to Itegeko', body: "Ask any question about Rwandan law in plain language — answers come with the actual law and article cited, not just a guess." },
+        { icon: '📎', title: 'Review a document', body: 'Tap the + next to the message box to attach a contract, photo, or audio file — Itegeko will review it and flag anything risky. Free accounts get 3 uploads to try it.' },
+        { icon: '🗂', title: 'Your conversations are saved', body: 'Open the sidebar anytime to revisit, rename, search, or continue a past conversation.' },
+        { icon: '⚖', title: 'Need a real lawyer?', body: "Itegeko gives general information, not legal representation. Find a real Rwandan law firm anytime from \u201cFind a lawyer\u201d in the sidebar." },
+        { icon: '🚀', title: "You're all set", body: 'Ask your first question below whenever you\u2019re ready.' },
+    ];
+    let tutorialStep = 0;
+    const tutorialModal = document.getElementById('tutorialModal');
+    const tutorialIcon = document.getElementById('tutorialIcon');
+    const tutorialTitleEl = document.getElementById('tutorialTitle');
+    const tutorialBodyEl = document.getElementById('tutorialBody');
+    const tutorialDots = document.getElementById('tutorialDots');
+    const tutorialNextBtn = document.getElementById('tutorialNextBtn');
+
+    function renderTutorialStep() {
+        const step = TUTORIAL_STEPS[tutorialStep];
+        tutorialIcon.textContent = step.icon;
+        tutorialTitleEl.textContent = step.title;
+        tutorialBodyEl.textContent = step.body;
+        tutorialDots.innerHTML = TUTORIAL_STEPS.map((_, i) =>
+            `<span class="tutorial-dot${i === tutorialStep ? ' active' : ''}"></span>`).join('');
+        tutorialNextBtn.textContent = (tutorialStep === TUTORIAL_STEPS.length - 1) ? 'Get started' : 'Next';
+    }
+
+    function advanceTutorial() {
+        if (tutorialStep < TUTORIAL_STEPS.length - 1) {
+            tutorialStep += 1;
+            renderTutorialStep();
+        } else {
+            endTutorial();
+        }
+    }
+
+    function endTutorial() {
+        tutorialModal.classList.remove('open');
+        fetch('/api/tutorial/complete', { method: 'POST' }).catch(() => {});
+    }
+
+    document.getElementById('tutorialNextBtn').addEventListener('click', advanceTutorial);
+    document.getElementById('tutorialSkipBtn').addEventListener('click', endTutorial);
+    document.getElementById('tutorialSkipX').addEventListener('click', endTutorial);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && tutorialModal.classList.contains('open')) endTutorial();
+    });
+
+    renderTutorialStep();
+    tutorialModal.classList.add('open');
     {% endif %}
 
     // ── Profile menu (authenticated) ──────────────────

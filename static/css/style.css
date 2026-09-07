@@ -1556,3 +1556,23 @@ a.firm-contact-row:hover { color: var(--gold-light); }
 .google-account-notice div { min-width: 0; }
 .google-account-name { font-size: 0.86rem; font-weight: 600; color: var(--text-primary); }
 .google-account-email { font-size: 0.76rem; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── First-run tutorial ────────────────────────────── */
+.tutorial-icon {
+    font-size: 2.4rem;
+    line-height: 1;
+    margin: 4px 0 2px;
+}
+.tutorial-dots {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin: 2px 0 4px;
+}
+.tutorial-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--border);
+    transition: background .15s ease, transform .15s ease;
+}
+.tutorial-dot.active { background: var(--gold-light); transform: scale(1.3); }

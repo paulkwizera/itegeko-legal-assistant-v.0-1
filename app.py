@@ -416,6 +416,11 @@ def home():
     ensure_conversation()
     storage_user_id, is_guest = current_identity()
     plan = "free" if is_guest else plans.get_plan(storage_user_id)
+    # Default True (already seen) when the session doesn't have this key at
+    # all -- that covers every account that existed before this feature was
+    # added, so returning users never suddenly see a "first time" tour.
+    # New signups explicitly set it False, which is what actually triggers it.
+    show_tutorial = (not is_guest) and not session.get("tutorial_seen", True)
     return render_template(
         "index.html",
         user_name=session.get("user_name", ""),
@@ -424,7 +429,24 @@ def home():
         plan=plan,
         is_admin=bool(session.get("is_admin")),
         guest_popup_after=plans.GUEST_POPUP_AFTER,
+        show_tutorial=show_tutorial,
     )
+
+
+@app.route("/api/tutorial/complete", methods=["POST"])
+@csrf.exempt
+def complete_tutorial():
+    """Called once the first-run tutorial is finished or skipped -- either
+    way it shouldn't show again, so it's recorded the same way regardless
+    of which button ended it."""
+    user_id, is_guest = current_identity()
+    session["tutorial_seen"] = True
+    if not is_guest and db.users is not None:
+        try:
+            db.users.update_one({"_id": ObjectId(user_id)}, {"$set": {"tutorial_seen": True}})
+        except (InvalidId, TypeError):
+            pass
+    return jsonify({"ok": True})
 
 
 def _parse_chat_request():

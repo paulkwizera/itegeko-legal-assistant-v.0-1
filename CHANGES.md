@@ -282,6 +282,30 @@ origin).
 
 `templates/google_signup.html`, `templates/admin_email.html`.
 
+## Fourth round: mobile viewport fix, first-run tutorial
+
+**Mobile composer clipping** — the composer was sized with `100vh`, which
+doesn't recalculate as mobile Chrome's address bar/toolbar show and hide,
+so it could end up sitting partially behind the browser's own UI or the
+gesture-nav bar. Switched to `100dvh` (with a `100vh` fallback for older
+browsers) and added safe-area padding around the composer.
+
+**First-run tutorial** — a short, skippable 5-step walkthrough (welcome →
+attaching a document → saved conversations → the lawyer directory →
+"you're set") that opens automatically the first time a newly-registered
+account reaches the chat page. Every step has both a visible "Skip
+tutorial" and an × close button; either one ends it immediately and it's
+recorded as seen, same as finishing normally. Scoped to real accounts
+only (never guests) and, importantly, **only to accounts created after
+this feature shipped** — existing accounts have no `tutorial_seen` field
+at all, and that absence is deliberately treated as "already seen" rather
+than "show it," so nobody who already has an account suddenly gets an
+onboarding popup on their next login.
+
+## Files added (fourth round)
+
+None -- this round only touched existing files.
+
 ## How this was verified
 
 No live Gemini/MongoDB access exists in the environment this was built
