@@ -306,6 +306,66 @@ onboarding popup on their next login.
 
 None -- this round only touched existing files.
 
+## Fifth round: "No response was received" on sensitive questions
+
+You reported this with a real example (a question about reducing a
+sentence for child rape) — the app showed a generic "No response was
+received. Please try again." with no explanation.
+
+**Root cause, confirmed by reading the SDK's own source**: when Gemini's
+safety systems withhold a response, `response.text` silently returns
+`None` — no exception, nothing that looks like an error. The streaming
+loop was only checking "did we get a token," so a fully safety-blocked
+question and a genuine transient failure looked identical to the
+frontend, which fell back to the same generic message either way.
+
+Fixed by checking `finish_reason` (SAFETY / PROHIBITED_CONTENT /
+BLOCKLIST / SPII) and `prompt_feedback.block_reason` explicitly. A
+safety-blocked question now gets a clear, specific message instead
+("...safety systems won't generate a response for... consult a licensed
+advocate directly"), and — since this isn't something retrying the same
+question fixes — it's no longer saved to conversation history and
+doesn't count against the daily/weekly message limit. A genuinely empty,
+non-safety-related response still falls back to the original message.
+Applied to both `/chat` and `/chat/stream`. Verified directly against the
+SDK's real response objects (confirmed `.text` really does return `None`
+with zero exception for a safety-blocked candidate) and with an
+end-to-end test reproducing your exact screenshot's scenario.
+
+## Files added (fifth round)
+
+None -- this round only touched app.py.
+
+## Sixth round: clickable law citations + the Law Vault
+
+**Citations in chat are now clickable** — every "Sources" chip under an AI
+answer already showed a law's title and act number; clicking one now
+opens the actual full text of that law in a new tab. Required threading
+a document id through from the gazette search that grounds each answer
+(`gazette.search_and_ground`) all the way to the frontend's citation
+chips.
+
+**Law Vault** (`/vault`) — a new public page to search or browse the law
+library directly, independent of the AI chat entirely: no login, no
+message-quota cost, since it's a database search rather than an AI call.
+Search-as-you-type, with a language filter (populated from whatever
+languages are actually in use, not a hardcoded list). Every result links
+to `/law/<id>`, a clean reading view of that document's full extracted
+text. New "Law Vault" tab added to the sidebar alongside "Find a lawyer."
+
+**Language tagging** — added a Language field (English / French /
+Kinyarwanda / not specified) to the admin document upload form, since the
+Vault's language filter needs something to filter *on*. One real
+limitation worth knowing: documents uploaded **before** this update have
+no language tagged, so they won't appear under a specific language
+filter (they still show up fine with no filter applied, or via search).
+There's no bulk-retag tool — re-uploading a document under "Update
+existing" now lets you set its language going forward.
+
+## Files added (sixth round)
+
+`templates/vault.html`, `templates/law_read.html`.
+
 ## How this was verified
 
 No live Gemini/MongoDB access exists in the environment this was built

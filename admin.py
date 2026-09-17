@@ -37,6 +37,7 @@ def upload_document():
     title = (request.form.get("title") or "").strip()
     act_number = (request.form.get("act_number") or "").strip()
     category = (request.form.get("category") or "").strip()
+    language = (request.form.get("language") or "").strip()
     tags_raw = (request.form.get("tags") or "").strip()
     tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
     mode = request.form.get("mode", "create")  # "create" or "update"
@@ -50,10 +51,10 @@ def upload_document():
 
     try:
         if mode == "update":
-            gazette.update_pdf(title, file_bytes, file.filename, act_number, category, tags)
+            gazette.update_pdf(title, file_bytes, file.filename, act_number, category, tags, language)
             flash(f"Updated '{title}'.", "success")
         else:
-            gazette.store_pdf(file_bytes, file.filename, title, act_number, category, tags)
+            gazette.store_pdf(file_bytes, file.filename, title, act_number, category, tags, language)
             flash(f"Added '{title}'.", "success")
     except ValueError as e:
         logger.warning("Gazette upload rejected: %s", e)

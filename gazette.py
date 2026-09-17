@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 
 import gridfs
 from pypdf import PdfReader
+from bson import ObjectId
+from bson.errors import InvalidId
 
 import db
 
@@ -48,7 +50,7 @@ def _extract_text(file_bytes):
     return "\n\n".join(pages).strip()
 
 
-def store_pdf(file_bytes, filename, title, act_number="", category="", tags=None):
+def store_pdf(file_bytes, filename, title, act_number="", category="", tags=None, language=""):
     """Insert a brand-new gazette document. Raises ValueError if a document
     with this exact title already exists -- use update_pdf for that instead,
     so callers can't accidentally create duplicates."""
@@ -67,6 +69,7 @@ def store_pdf(file_bytes, filename, title, act_number="", category="", tags=None
         "act_number": act_number,
         "category": category,
         "tags": tags or [],
+        "language": language,
         "full_text": full_text,
         "pdf_file_id": file_id,
         "pdf_filename": filename,
@@ -77,7 +80,7 @@ def store_pdf(file_bytes, filename, title, act_number="", category="", tags=None
     return file_id
 
 
-def update_pdf(title, file_bytes, filename, act_number=None, category=None, tags=None):
+def update_pdf(title, file_bytes, filename, act_number=None, category=None, tags=None, language=None):
     """Replace an existing document's PDF and extracted text in place,
     keyed by title. Raises ValueError if no document with that title exists."""
     if db.gazette is None:
@@ -112,6 +115,8 @@ def update_pdf(title, file_bytes, filename, act_number=None, category=None, tags
         update_fields["category"] = category
     if tags is not None:
         update_fields["tags"] = tags
+    if language is not None:
+        update_fields["language"] = language
 
     db.gazette.update_one({"title": title}, {"$set": update_fields})
     logger.info("Updated gazette document '%s' (%d chars extracted)", title, len(full_text))
@@ -138,9 +143,21 @@ def list_documents():
     if db.gazette is None:
         return []
     return list(
-        db.gazette.find({}, {"title": 1, "act_number": 1, "category": 1, "tags": 1, "updated_at": 1, "pdf_filename": 1})
+        db.gazette.find({}, {"title": 1, "act_number": 1, "category": 1, "tags": 1, "language": 1, "updated_at": 1, "pdf_filename": 1})
         .sort("updated_at", -1)
     )
+
+
+def get_document(doc_id):
+    """Fetch a single gazette entry by id -- for the "read this law" page
+    that a citation chip or vault search result links to."""
+    if db.gazette is None:
+        return None
+    try:
+        object_id = ObjectId(doc_id)
+    except (InvalidId, TypeError):
+        return None
+    return db.gazette.find_one({"_id": object_id})
 
 
 def get_pdf_file(file_id):
@@ -199,10 +216,67 @@ def build_grounding_context(query, limit=3):
 
 def search_and_ground(query, limit=3):
     """Like build_grounding_context, but also returns a compact
-    {"title", "act_number"} list of the same matches -- for surfacing
+    {"title", "act_number", "id"} list of the same matches -- for surfacing
     "Sources" back to the client alongside the AI's answer, not just
-    folding them into the prompt and hoping the model cites them."""
+    folding them into the prompt and hoping the model cites them. The id
+    is what a citation chip links to for "read this law" (see get_document)."""
     matches = search_gazette(query, limit=limit)
     grounding = _format_grounding(matches) if matches else ""
-    sources = [{"title": m.get("title", ""), "act_number": m.get("act_number", "")} for m in matches]
+    sources = [
+        {"title": m.get("title", ""), "act_number": m.get("act_number", ""), "id": str(m["_id"])}
+        for m in matches
+    ]
     return grounding, sources
+
+
+# ---------------------------------------------------------------------------
+# The public "vault" -- lets anyone (a lawyer, or anyone else) search or
+# browse the actual law library directly, independent of the AI chat, and
+# filter by language. Distinct from search_gazette above: that one is
+# tuned for AI-grounding (top 3, minimal fields); this one is tuned for a
+# person browsing (more results, a readable snippet, optional language
+# filter, and works with an empty query too -- just browse everything).
+# ---------------------------------------------------------------------------
+
+VAULT_SNIPPET_LENGTH = 220
+
+
+def search_public(query="", language=None, limit=20):
+    if db.gazette is None:
+        return []
+
+    mongo_filter = {}
+    if language:
+        mongo_filter["language"] = language
+
+    projection = {"title": 1, "act_number": 1, "category": 1, "language": 1, "full_text": 1, "updated_at": 1}
+
+    try:
+        if query:
+            mongo_filter["$text"] = {"$search": query}
+            cursor = (
+                db.gazette.find(mongo_filter, {**projection, "score": {"$meta": "textScore"}})
+                .sort([("score", {"$meta": "textScore"})])
+                .limit(limit)
+            )
+        else:
+            cursor = db.gazette.find(mongo_filter, projection).sort("updated_at", -1).limit(limit)
+        results = list(cursor)
+    except Exception:
+        logger.exception("Vault search failed")
+        return []
+
+    for r in results:
+        r["id"] = str(r["_id"])
+        text = r.get("full_text") or ""
+        r["snippet"] = (text[:VAULT_SNIPPET_LENGTH] + "…") if len(text) > VAULT_SNIPPET_LENGTH else text
+    return results
+
+
+def list_languages():
+    """Distinct language values currently in use -- populates the vault's
+    filter options from whatever's actually been tagged, rather than a
+    hardcoded list that could drift from reality."""
+    if db.gazette is None:
+        return []
+    return sorted(v for v in db.gazette.distinct("language") if v)

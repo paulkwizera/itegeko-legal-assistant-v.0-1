@@ -378,6 +378,41 @@ def _is_overload_error(e):
     return "503" in message or "UNAVAILABLE" in message
 
 
+SAFETY_FINISH_REASONS = {
+    types.FinishReason.SAFETY,
+    types.FinishReason.PROHIBITED_CONTENT,
+    types.FinishReason.BLOCKLIST,
+    types.FinishReason.SPII,
+}
+
+
+def _is_safety_blocked(response_or_chunk):
+    """True if a response/chunk was withheld by Gemini's own safety systems
+    rather than genuinely having no content yet. response.text silently
+    returns None for a safety block -- no exception, nothing that looks
+    like an error -- so without this check it's indistinguishable from
+    "no response was received" on the frontend. Covers both prompt-level
+    blocks (the question itself was rejected before generation started)
+    and output-level blocks (generation started but the result was
+    filtered)."""
+    prompt_feedback = getattr(response_or_chunk, "prompt_feedback", None)
+    if prompt_feedback is not None and getattr(prompt_feedback, "block_reason", None):
+        return True
+    candidates = getattr(response_or_chunk, "candidates", None)
+    if candidates:
+        finish_reason = getattr(candidates[0], "finish_reason", None)
+        if finish_reason in SAFETY_FINISH_REASONS:
+            return True
+    return False
+
+
+SAFETY_BLOCK_MESSAGE = (
+    "This question touches on content Itegeko's safety systems won't generate a "
+    "response for. If you're working on an actual case, please consult directly "
+    "with a licensed Rwandan advocate or the relevant court."
+)
+
+
 def _send_with_backoff(chat, message_text):
     last_error = None
     for attempt in range(RETRY_ATTEMPTS):
@@ -553,6 +588,10 @@ def chat_endpoint():
         response = send_message_with_fallback(entry, message_to_send)
         reply_text = response.text
 
+        if not reply_text:
+            message = SAFETY_BLOCK_MESSAGE if _is_safety_blocked(response) else "No response was received. Please try again."
+            return jsonify({"error": message}), 502
+
         attachment_meta = None
         if attachment:
             file_bytes, mime_type, kind, filename = attachment
@@ -679,6 +718,7 @@ def chat_stream_endpoint():
 
     def generate():
         full_reply = []
+        blocked = False
         try:
             chat = entry["chat"]
             for chunk in chat.send_message_stream(message_to_send):
@@ -686,8 +726,24 @@ def chat_stream_endpoint():
                 if token:
                     full_reply.append(token)
                     yield f"data: {json.dumps({'token': token})}\n\n"
+                elif _is_safety_blocked(chunk):
+                    blocked = True
 
             reply_text = "".join(full_reply)
+
+            if not reply_text:
+                # Gemini returned nothing -- either its own safety systems
+                # withheld the response (silently: no exception, no error,
+                # response.text is just None), or some other empty-response
+                # edge case. Either way, tell the user clearly rather than
+                # letting this fall through to a generic "no response was
+                # received" on the frontend with no explanation, and don't
+                # save a blank exchange to history or charge it against
+                # their daily/weekly limit -- it's not something they could
+                # have controlled by retrying the same question.
+                message = SAFETY_BLOCK_MESSAGE if blocked else "No response was received. Please try again."
+                yield f"data: {json.dumps({'error': message})}\n\n"
+                return
 
             attachment_meta = None
             if attachment:
@@ -912,6 +968,44 @@ def lawyers():
     """Public directory of real law firms -- Itegeko only gives general
     information, this is where people go for actual representation."""
     return render_template("lawyers.html", firms_list=firms.list_firms())
+
+
+@app.route("/vault")
+def vault():
+    """The law library, searchable directly -- independent of the AI chat.
+    Public: no login needed, no message-quota cost (it's a database search,
+    not an AI call)."""
+    query = (request.args.get("q") or "").strip()
+    language = (request.args.get("lang") or "").strip()
+    results = gazette.search_public(query, language=language or None, limit=20)
+    return render_template(
+        "vault.html",
+        query=query,
+        language=language,
+        results=results,
+        languages=gazette.list_languages(),
+    )
+
+
+@app.route("/api/vault/search")
+def api_vault_search():
+    query = (request.args.get("q") or "").strip()
+    language = (request.args.get("lang") or "").strip()
+    results = gazette.search_public(query, language=language or None, limit=20)
+    for r in results:
+        r.pop("_id", None)  # ObjectId isn't JSON-serializable; "id" (str) already covers it
+        r.pop("full_text", None)  # snippet is enough for the results list
+    return jsonify({"results": results})
+
+
+@app.route("/law/<doc_id>")
+def read_law(doc_id):
+    """Full-text reading view for one gazette entry -- what a citation chip
+    in the chat, or a vault search result, links to."""
+    doc = gazette.get_document(doc_id)
+    if not doc:
+        return render_template("law_read.html", doc=None), 404
+    return render_template("law_read.html", doc=doc)
 
 
 @app.route("/terms")

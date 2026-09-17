@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Law Vault — Itegeko</title>
+    <meta name="description" content="Search the Rwandan law library directly, in English, French, or Kinyarwanda.">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_version('css/style.css') }}">
+</head>
+<body class="account-body">
+    <div class="account-wrap wide">
+        <div class="account-header">
+            <div class="account-header-title">
+                <div class="logo-emblem">⚖</div>
+                <h1>Law Vault</h1>
+            </div>
+            <a href="{{ url_for('home') }}" class="admin-back">← Back to Itegeko</a>
+        </div>
+
+        <p class="lawyers-intro">Search the law library directly — every document Itegeko draws on to answer questions, in one place. Click any result to read the full text.</p>
+
+        <div class="vault-search-bar">
+            <input type="search" id="vaultSearchInput" class="vault-search-input" placeholder="Search by title, article, or keyword" value="{{ query }}" autofocus>
+            <select id="vaultLangSelect" class="vault-lang-select">
+                <option value="">All languages</option>
+                {% for lang in languages %}
+                <option value="{{ lang }}" {{ 'selected' if lang == language }}>{{ lang }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div id="vaultResults" class="vault-results">
+            {% if results %}
+                {% for r in results %}
+                <a href="{{ url_for('read_law', doc_id=r.id) }}" class="vault-result-card">
+                    <div class="vault-result-title">{{ r.title }}</div>
+                    <div class="vault-result-meta">
+                        {% if r.act_number %}<span>Act {{ r.act_number }}</span>{% endif %}
+                        {% if r.language %}<span class="vault-lang-badge">{{ r.language }}</span>{% endif %}
+                        {% if r.category %}<span>{{ r.category }}</span>{% endif %}
+                    </div>
+                    {% if r.snippet %}<p class="vault-result-snippet">{{ r.snippet }}</p>{% endif %}
+                </a>
+                {% endfor %}
+            {% else %}
+                <p class="admin-hint">{{ 'No results for that search.' if query else 'No documents in the library yet.' }}</p>
+            {% endif %}
+        </div>
+    </div>
+
+<script>
+    const vaultInput = document.getElementById('vaultSearchInput');
+    const vaultLangSelect = document.getElementById('vaultLangSelect');
+    const vaultResults = document.getElementById('vaultResults');
+    let vaultSearchTimer = null;
+
+    function escapeHtml(s) {
+        return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function renderVaultResults(results, hadQuery) {
+        if (!results.length) {
+            vaultResults.innerHTML = `<p class="admin-hint">${hadQuery ? 'No results for that search.' : 'No documents in the library yet.'}</p>`;
+            return;
+        }
+        vaultResults.innerHTML = results.map(r => {
+            const meta = [
+                r.act_number ? `<span>Act ${escapeHtml(r.act_number)}</span>` : '',
+                r.language ? `<span class="vault-lang-badge">${escapeHtml(r.language)}</span>` : '',
+                r.category ? `<span>${escapeHtml(r.category)}</span>` : '',
+            ].join('');
+            return `<a href="/law/${r.id}" class="vault-result-card">
+                <div class="vault-result-title">${escapeHtml(r.title || 'Untitled')}</div>
+                <div class="vault-result-meta">${meta}</div>
+                ${r.snippet ? `<p class="vault-result-snippet">${escapeHtml(r.snippet)}</p>` : ''}
+            </a>`;
+        }).join('');
+    }
+
+    async function runVaultSearch() {
+        const q = vaultInput.value.trim();
+        const lang = vaultLangSelect.value;
+        const params = new URLSearchParams();
+        if (q) params.set('q', q);
+        if (lang) params.set('lang', lang);
+        history.replaceState(null, '', '/vault' + (params.toString() ? '?' + params.toString() : ''));
+        try {
+            const res = await fetch('/api/vault/search?' + params.toString());
+            const data = await res.json();
+            renderVaultResults(data.results || [], !!q);
+        } catch (err) { /* leave current results showing */ }
+    }
+
+    vaultInput.addEventListener('input', () => {
+        clearTimeout(vaultSearchTimer);
+        vaultSearchTimer = setTimeout(runVaultSearch, 300);
+    });
+    vaultLangSelect.addEventListener('change', runVaultSearch);
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ doc.title if doc else 'Not found' }} — Itegeko</title>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_version('css/style.css') }}">
+</head>
+<body class="account-body">
+    <div class="account-wrap wide">
+        <div class="account-header">
+            <div class="account-header-title">
+                <div class="logo-emblem">⚖</div>
+                <h1>{{ 'Not found' if not doc else 'Reading' }}</h1>
+            </div>
+            <a href="{{ url_for('vault') }}" class="admin-back">← Back to Law Vault</a>
+        </div>
+
+        {% if not doc %}
+        <div class="account-card">
+            <p class="auth-error" style="margin:0;">That document isn't in the library (it may have been removed).</p>
+        </div>
+        {% else %}
+        <div class="account-card law-read-card">
+            <div class="law-read-title">{{ doc.title }}</div>
+            <div class="vault-result-meta">
+                {% if doc.act_number %}<span>Act {{ doc.act_number }}</span>{% endif %}
+                {% if doc.language %}<span class="vault-lang-badge">{{ doc.language }}</span>{% endif %}
+                {% if doc.category %}<span>{{ doc.category }}</span>{% endif %}
+                {% if doc.updated_at %}<span>Updated {{ doc.updated_at.strftime('%Y-%m-%d') }}</span>{% endif %}
+            </div>
+            {% if doc.pdf_file_id %}
+            <a href="{{ url_for('admin.download_document', file_id=doc.pdf_file_id) }}" class="admin-link law-read-pdf-link">Download the original PDF</a>
+            {% endif %}
+            <div class="law-read-text">{{ doc.full_text or 'No extracted text is available for this document.' }}</div>
+        </div>
+        {% endif %}
+    </div>
+</body>
+</html>

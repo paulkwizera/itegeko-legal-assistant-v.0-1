@@ -36,6 +36,11 @@
             <span class="nav-label">Find a lawyer</span>
         </a>
 
+        <a class="nav-item" data-tip="Law Vault" href="{{ url_for('vault') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span class="nav-label">Law Vault</span>
+        </a>
+
         <div class="areas-list" id="areasList">
             <div class="area-item" onclick="askTopic('What does the Constitution of Rwanda say about fundamental rights?')">📜 Constitutional Law</div>
             <div class="area-item" onclick="askTopic('Explain the criminal justice process in Rwanda.')">⚖ Criminal Law</div>
@@ -523,7 +528,10 @@
         if (!sources || !sources.length) return '';
         const chips = sources.map(s => {
             const label = s.act_number ? `${s.title} (Act ${s.act_number})` : s.title;
-            return `<span class="source-chip">📖 ${escapeHtml(label)}</span>`;
+            const inner = `📖 ${escapeHtml(label)}`;
+            return s.id
+                ? `<a class="source-chip" href="/law/${encodeURIComponent(s.id)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+                : `<span class="source-chip">${inner}</span>`;
         }).join('');
         return `<div class="msg-sources">${chips}</div>`;
     }
