@@ -1,9 +1,8 @@
+import io
 import os
 import uuid
 import json
 import logging
-import threading
-import time
 from datetime import datetime, timezone, timedelta
 
 from dotenv import load_dotenv
@@ -16,13 +15,11 @@ from dotenv import load_dotenv
 # .env-based local dev ever hit it.
 load_dotenv()
 
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for, Response, stream_with_context, flash
-from google import genai
-from google.genai import types
-from google.genai.errors import APIError, ClientError, ServerError
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, Response, stream_with_context, flash, send_file
 from bson import ObjectId
 from bson.errors import InvalidId
 
+import ai
 import db
 import gazette
 import plans
@@ -101,37 +98,6 @@ def handle_too_large(e):
         return redirect(url_for("admin.list_documents"))
     return jsonify({"error": "The upload was too large."}), 413
 
-API_KEY = os.environ.get("GEMINI_API_KEY")
-
-client = genai.Client(api_key=API_KEY) if API_KEY else None
-if not API_KEY:
-    logger.warning("GEMINI_API_KEY not set. The chat UI will run, but AI responses will be unavailable.")
-
-# ---------------------------------------------------------------------------
-# Model fallback chain (unchanged from before) -- see previous version's
-# comments if you're looking at this for the first time. Short version: if
-# the primary Gemini model returns a persistent 503 overload, we swap to the
-# next model in this list for the rest of that conversation.
-# ---------------------------------------------------------------------------
-_primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
-_backup_models = ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
-FALLBACK_MODELS = [_primary_model] + [m for m in _backup_models if m != _primary_model]
-
-_active_model_lock = threading.Lock()
-_active_model_index = 0
-
-
-def _get_active_model_index():
-    with _active_model_lock:
-        return _active_model_index
-
-
-def _advance_active_model_index(new_index):
-    global _active_model_index
-    with _active_model_lock:
-        if new_index > _active_model_index:
-            _active_model_index = new_index
-
 SYSTEM_INSTRUCTION = (
     "You are Itegeko, a professional AI legal assistant specializing exclusively in the laws and "
     "legal system of Rwanda. You have deep expertise in Rwandan legislation, constitutional law, "
@@ -152,10 +118,9 @@ STRICT_GAZETTE_ONLY = os.environ.get("STRICT_GAZETTE_ONLY", "true").lower() == "
 
 # ---------------------------------------------------------------------------
 # Chat attachments -- a photo, PDF, or audio file (e.g. a contract to review,
-# or a voice note describing a situation) sent alongside a message. Gemini
-# reads these natively as multimodal input, so there's no separate
-# OCR/transcription step: the raw bytes go straight into the same
-# send_message() call as the text. Free/guest usage gets a small lifetime
+# or a voice note describing a situation) sent alongside a message. Claude
+# reads photos and PDFs natively; audio and HEIC photos go to Gemini (see
+# ai.py), so there's no separate OCR/transcription step. Free/guest usage gets a small lifetime
 # allowance (see plans.py); Pro is effectively unlimited.
 # ---------------------------------------------------------------------------
 ATTACHMENT_MIME_KINDS = {
@@ -208,10 +173,9 @@ def _attachment_instruction(kind, filename):
 
 
 def _build_message_content(user_message, attachment=None):
-    """Returns (content, sources). content is a plain string for text-only
-    messages (unchanged fast path), or a list of parts (grounded text +
-    attachment-specific instruction + the file itself) when a file is
-    attached -- chat.send_message()/send_message_stream() accept either."""
+    """Returns (text_parts, sources): the strings that make up the new user
+    turn (grounded question, plus an attachment instruction when a file is
+    attached). The file itself is passed to the AI separately."""
     if attachment:
         file_bytes, mime_type, kind, filename = attachment
         effective_message = user_message or (
@@ -219,22 +183,10 @@ def _build_message_content(user_message, attachment=None):
             if kind != "audio" else "Please listen to the attached audio and respond."
         )
         message_to_send, sources = _build_grounded_message(effective_message)
-        part = types.Part.from_bytes(data=file_bytes, mime_type=mime_type)
-        return [message_to_send, _attachment_instruction(kind, filename), part], sources
+        return [message_to_send, _attachment_instruction(kind, filename)], sources
 
-    return _build_grounded_message(user_message)
-
-
-def _make_config():
-    return types.GenerateContentConfig(
-        system_instruction=SYSTEM_INSTRUCTION,
-        temperature=0.7,
-        thinking_config=types.ThinkingConfig(thinking_level="low"),
-    )
-
-
-def _create_chat(model_name, history=None):
-    return client.chats.create(model=model_name, config=_make_config(), history=history)
+    message_to_send, sources = _build_grounded_message(user_message)
+    return [message_to_send], sources
 
 
 # ---------------------------------------------------------------------------
@@ -242,18 +194,14 @@ def _create_chat(model_name, history=None):
 #
 # Source of truth for chat history is MongoDB (db.messages), scoped by
 # user_id + conversation_id -- that's what survives a restart and what
-# /chat/history reads from. The live Gemini `Chat` object itself can't be
-# serialized into Mongo, so we keep a small in-memory cache of *active*
-# chat objects keyed by conversation_id, and rebuild one from the persisted
-# Mongo history whenever it's missing (first message after a restart, after
-# a model swap, etc.) via `history=` on chats.create -- no extra API calls.
+# /chat/history reads from. We also keep a small in-memory cache of the
+# *active* conversations' turns keyed by conversation_id (so chat still has
+# context when MongoDB isn't configured), and rebuild an entry from the
+# persisted Mongo history whenever it's missing (e.g. after a restart).
 # ---------------------------------------------------------------------------
-_active_chats = {}  # conversation_id -> {"chat", "model_index", "last_used"}
+_active_chats = {}  # conversation_id -> {"history": [{"role", "text"}], "last_used"}
 ACTIVE_CHAT_TTL = timedelta(hours=2)
 MAX_ACTIVE_CHATS = 500
-
-RETRY_ATTEMPTS = 3
-RETRY_BACKOFF_SECONDS = [1, 2, 4]
 
 
 def _cleanup_active_chats():
@@ -275,15 +223,11 @@ def _load_history_from_db(user_id, conversation_id):
     )
 
 
-def _reconstruct_gemini_history(db_messages):
-    """Turn our stored {role, text} documents back into the Content objects
-    chats.create(history=...) expects, so a rebuilt chat has full context
-    without replaying every turn through the API again. Note: we don't keep
-    the original attachment bytes anywhere (see /chat), so a message that
-    had a file attached is reconstructed as a text note about it rather
-    than the actual image/PDF/audio -- Gemini can only "see" an attachment
-    again on the live turn it was uploaded in, not after the in-memory chat
-    session has been rebuilt from history (e.g. after a restart)."""
+def _reconstruct_history(db_messages):
+    """Turn our stored {role, text} documents into the plain turn list ai.py
+    expects. We don't keep the original attachment bytes anywhere (see
+    /chat), so a message that had a file attached becomes a text note about
+    it -- the AI only "sees" an attachment on the turn it was uploaded in."""
     history = []
     for m in db_messages:
         text = m["text"]
@@ -291,7 +235,8 @@ def _reconstruct_gemini_history(db_messages):
         if attachment:
             note = f"[The user attached a file: {attachment.get('filename', 'file')}]"
             text = f"{note}\n\n{text}" if text else note
-        history.append(types.Content(role=m["role"], parts=[types.Part(text=text)]))
+        if text:
+            history.append({"role": m["role"], "text": text})
     return history
 
 
@@ -305,11 +250,9 @@ def get_active_conversation(storage_user_id):
     entry = _active_chats.get(conversation_id)
 
     if entry is None:
-        model_index = _get_active_model_index()
         db_messages = _load_history_from_db(storage_user_id, conversation_id)
-        history = _reconstruct_gemini_history(db_messages)
-        chat = _create_chat(FALLBACK_MODELS[model_index], history=history or None)
-        entry = {"chat": chat, "model_index": model_index, "last_used": datetime.now(timezone.utc)}
+        history = _reconstruct_history(db_messages)
+        entry = {"history": history, "last_used": datetime.now(timezone.utc)}
         _active_chats[conversation_id] = entry
     else:
         entry["last_used"] = datetime.now(timezone.utc)
@@ -371,79 +314,6 @@ def _save_message(user_id, conversation_id, role, text, attachment=None):
                 {"_id": existing["_id"]},
                 {"$set": {"updated_at": now}},
             )
-
-
-def _is_overload_error(e):
-    message = str(e)
-    return "503" in message or "UNAVAILABLE" in message
-
-
-SAFETY_FINISH_REASONS = {
-    types.FinishReason.SAFETY,
-    types.FinishReason.PROHIBITED_CONTENT,
-    types.FinishReason.BLOCKLIST,
-    types.FinishReason.SPII,
-}
-
-
-def _is_safety_blocked(response_or_chunk):
-    """True if a response/chunk was withheld by Gemini's own safety systems
-    rather than genuinely having no content yet. response.text silently
-    returns None for a safety block -- no exception, nothing that looks
-    like an error -- so without this check it's indistinguishable from
-    "no response was received" on the frontend. Covers both prompt-level
-    blocks (the question itself was rejected before generation started)
-    and output-level blocks (generation started but the result was
-    filtered)."""
-    prompt_feedback = getattr(response_or_chunk, "prompt_feedback", None)
-    if prompt_feedback is not None and getattr(prompt_feedback, "block_reason", None):
-        return True
-    candidates = getattr(response_or_chunk, "candidates", None)
-    if candidates:
-        finish_reason = getattr(candidates[0], "finish_reason", None)
-        if finish_reason in SAFETY_FINISH_REASONS:
-            return True
-    return False
-
-
-SAFETY_BLOCK_MESSAGE = (
-    "This question touches on content Itegeko's safety systems won't generate a "
-    "response for. If you're working on an actual case, please consult directly "
-    "with a licensed Rwandan advocate or the relevant court."
-)
-
-
-def _send_with_backoff(chat, message_text):
-    last_error = None
-    for attempt in range(RETRY_ATTEMPTS):
-        try:
-            return chat.send_message(message_text)
-        except ServerError as e:
-            last_error = e
-            if not _is_overload_error(e) or attempt == RETRY_ATTEMPTS - 1:
-                raise
-            delay = RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)]
-            logger.warning("Model overloaded (attempt %d/%d), retrying in %ds", attempt + 1, RETRY_ATTEMPTS, delay)
-            time.sleep(delay)
-    raise last_error
-
-
-def send_message_with_fallback(entry, message_text):
-    while True:
-        try:
-            return _send_with_backoff(entry["chat"], message_text)
-        except ServerError as e:
-            if not _is_overload_error(e):
-                raise
-            next_index = entry["model_index"] + 1
-            if next_index >= len(FALLBACK_MODELS):
-                raise
-            prior_history = entry["chat"].get_history()
-            new_model = FALLBACK_MODELS[next_index]
-            logger.warning("%s still overloaded -- switching to %s", FALLBACK_MODELS[entry["model_index"]], new_model)
-            entry["chat"] = _create_chat(new_model, history=prior_history)
-            entry["model_index"] = next_index
-            _advance_active_model_index(next_index)
 
 
 @app.route("/")
@@ -540,8 +410,8 @@ def chat_endpoint():
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
-    if client is None:
-        return jsonify({"error": "The AI service is not configured yet. Please set GEMINI_API_KEY to enable responses."}), 503
+    if not ai.is_configured():
+        return jsonify({"error": "The AI service is not configured yet. Please set ANTHROPIC_API_KEY or GEMINI_API_KEY to enable responses."}), 503
 
     user_id, is_guest = current_identity()
     conversation_id = session["conversation_id"]
@@ -582,15 +452,13 @@ def chat_endpoint():
             return jsonify(limit_error), 403
 
     entry = get_active_conversation(user_id)
-    message_to_send, sources = _build_message_content(user_message, attachment)
+    text_parts, sources = _build_message_content(user_message, attachment)
 
     try:
-        response = send_message_with_fallback(entry, message_to_send)
-        reply_text = response.text
+        reply_text = ai.generate(SYSTEM_INSTRUCTION, entry["history"], text_parts, attachment)
 
         if not reply_text:
-            message = SAFETY_BLOCK_MESSAGE if _is_safety_blocked(response) else "No response was received. Please try again."
-            return jsonify({"error": message}), 502
+            return jsonify({"error": "No response was received. Please try again."}), 502
 
         attachment_meta = None
         if attachment:
@@ -605,6 +473,7 @@ def chat_endpoint():
 
         _save_message(user_id, conversation_id, "user", user_message, attachment=attachment_meta)
         _save_message(user_id, conversation_id, "model", reply_text)
+        _remember_turns(entry, user_message, attachment_meta, reply_text)
 
         extra = {}
         if is_guest:
@@ -615,41 +484,32 @@ def chat_endpoint():
 
         return jsonify({"response": reply_text, "sources": sources, "conversation_id": conversation_id, **extra})
 
-    except ClientError as e:
-        status = getattr(e, "code", None) or getattr(e, "status_code", None)
-        message = str(e)
-        logger.warning("Gemini ClientError (status=%s): %s", status, message)
-
-        if status == 429 or "RESOURCE_EXHAUSTED" in message or "quota" in message.lower():
-            return jsonify({
-                "error": (
-                    "Itegeko has hit its API rate/quota limit. This is a limit on the "
-                    "underlying Gemini API key, not a bug in the app -- please wait a "
-                    "minute and try again, or check your Google AI Studio quota/billing."
-                )
-            }), 429
-        if status == 400 or "API key not valid" in message:
-            return jsonify({"error": "There's a configuration problem with the API key. Please contact the site administrator."}), 400
-        return jsonify({"error": "The legal assistant service returned an error. Please try again."}), 502
-
-    except ServerError as e:
-        logger.error("All models in the fallback chain are overloaded: %s", e)
-        return jsonify({
-            "error": "All available Gemini models are experiencing high demand right now, even after "
-                     "retrying and switching models automatically. Please try again in a few minutes."
-        }), 503
-
-    except APIError as e:
-        logger.error("Gemini APIError: %s", e)
-        return jsonify({"error": "The legal assistant is temporarily unavailable. Please try again shortly."}), 503
+    except ai.AIRateLimited as e:
+        return jsonify({"error": str(e)}), 429
+    except ai.AINotConfigured as e:
+        return jsonify({"error": str(e)}), 503
+    except ai.AISafetyBlocked as e:
+        return jsonify({"error": str(e)}), 422
+    except ai.AIError as e:
+        return jsonify({"error": str(e)}), 503
 
     except Exception:
         logger.exception("Unexpected error in /chat")
         return jsonify({"error": "Something went wrong on our end. Please try again."}), 500
 
 
+def _remember_turns(entry, user_message, attachment_meta, reply_text):
+    """Add the finished exchange to the in-memory conversation history."""
+    text = user_message
+    if attachment_meta:
+        note = f"[The user attached a file: {attachment_meta.get('filename', 'file')}]"
+        text = f"{note}\n\n{text}" if text else note
+    entry["history"].append({"role": "user", "text": text})
+    entry["history"].append({"role": "model", "text": reply_text})
+
+
 def _build_grounded_message(user_message):
-    """Build the actual prompt sent to Gemini, including gazette grounding.
+    """Build the actual prompt sent to the AI, including gazette grounding.
     Returns (message_to_send, sources) where sources is a list of
     {"title", "act_number"} dicts for whatever gazette entries were used --
     surfaced back to the client so every grounded answer can show its
@@ -684,14 +544,14 @@ def _build_grounded_message(user_message):
 @csrf.exempt
 @limiter.limit("30 per minute")
 def chat_stream_endpoint():
-    """SSE streaming version of /chat. Sends tokens as they arrive from Gemini."""
+    """SSE streaming version of /chat. Sends tokens as they arrive from the AI."""
     ensure_conversation()
     try:
         user_message, attachment = _parse_chat_request()
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
-    if client is None:
+    if not ai.is_configured():
         return jsonify({"error": "The AI service is not configured yet."}), 503
 
     user_id, is_guest = current_identity()
@@ -714,35 +574,20 @@ def chat_stream_endpoint():
             return jsonify(limit_error), 403
 
     entry = get_active_conversation(user_id)
-    message_to_send, sources = _build_message_content(user_message, attachment)
+    text_parts, sources = _build_message_content(user_message, attachment)
 
     def generate():
         full_reply = []
-        blocked = False
         try:
-            chat = entry["chat"]
-            for chunk in chat.send_message_stream(message_to_send):
-                token = chunk.text
-                if token:
-                    full_reply.append(token)
-                    yield f"data: {json.dumps({'token': token})}\n\n"
-                elif _is_safety_blocked(chunk):
-                    blocked = True
+            for token in ai.stream(SYSTEM_INSTRUCTION, entry["history"], text_parts, attachment):
+                full_reply.append(token)
+                yield f"data: {json.dumps({'token': token})}\n\n"
 
             reply_text = "".join(full_reply)
 
             if not reply_text:
-                # Gemini returned nothing -- either its own safety systems
-                # withheld the response (silently: no exception, no error,
-                # response.text is just None), or some other empty-response
-                # edge case. Either way, tell the user clearly rather than
-                # letting this fall through to a generic "no response was
-                # received" on the frontend with no explanation, and don't
-                # save a blank exchange to history or charge it against
-                # their daily/weekly limit -- it's not something they could
-                # have controlled by retrying the same question.
-                message = SAFETY_BLOCK_MESSAGE if blocked else "No response was received. Please try again."
-                yield f"data: {json.dumps({'error': message})}\n\n"
+                # Don't save a blank exchange or charge it against limits.
+                yield f"data: {json.dumps({'error': 'No response was received. Please try again.'})}\n\n"
                 return
 
             attachment_meta = None
@@ -758,6 +603,7 @@ def chat_stream_endpoint():
 
             _save_message(user_id, conversation_id, "user", user_message, attachment=attachment_meta)
             _save_message(user_id, conversation_id, "model", reply_text)
+            _remember_turns(entry, user_message, attachment_meta, reply_text)
 
             # Guest prompt tracking
             extra = {}
@@ -769,9 +615,9 @@ def chat_stream_endpoint():
 
             yield f"data: {json.dumps({'done': True, 'sources': sources, 'conversation_id': conversation_id, **extra})}\n\n"
 
-        except (ClientError, ServerError, APIError) as e:
-            logger.error("Streaming error: %s", e)
-            yield f"data: {json.dumps({'error': 'The AI service encountered an error. Please try again.'})}\n\n"
+        except ai.AIError as e:
+            # Errors from ai.py are already safe to show the user.
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
         except Exception:
             logger.exception("Unexpected streaming error")
             yield f"data: {json.dumps({'error': 'Something went wrong. Please try again.'})}\n\n"
@@ -975,26 +821,32 @@ def vault():
     """The law library, searchable directly -- independent of the AI chat.
     Public: no login needed, no message-quota cost (it's a database search,
     not an AI call)."""
-    query = (request.args.get("q") or "").strip()
-    language = (request.args.get("lang") or "").strip()
-    results = gazette.search_public(query, language=language or None, limit=20)
+    query = (request.args.get("q") or "").strip()[:200]
+    language = (request.args.get("lang") or "").strip()[:40]
+    category = (request.args.get("cat") or "").strip()[:80]
+    results = gazette.search_public(query, language=language or None, category=category or None)
     return render_template(
         "vault.html",
         query=query,
         language=language,
+        category=category,
         results=results,
         languages=gazette.list_languages(),
+        categories=gazette.list_categories(),
     )
 
 
 @app.route("/api/vault/search")
 def api_vault_search():
-    query = (request.args.get("q") or "").strip()
-    language = (request.args.get("lang") or "").strip()
-    results = gazette.search_public(query, language=language or None, limit=20)
+    query = (request.args.get("q") or "").strip()[:200]
+    language = (request.args.get("lang") or "").strip()[:40]
+    category = (request.args.get("cat") or "").strip()[:80]
+    results = gazette.search_public(query, language=language or None, category=category or None)
     for r in results:
         r.pop("_id", None)  # ObjectId isn't JSON-serializable; "id" (str) already covers it
         r.pop("full_text", None)  # snippet is enough for the results list
+        if r.get("updated_at"):
+            r["updated_at"] = r["updated_at"].isoformat()
     return jsonify({"results": results})
 
 
@@ -1006,6 +858,30 @@ def read_law(doc_id):
     if not doc:
         return render_template("law_read.html", doc=None), 404
     return render_template("law_read.html", doc=doc)
+
+
+@app.route("/law/<doc_id>/pdf")
+@limiter.limit("60 per minute")
+def law_pdf(doc_id):
+    """Public view of a law's original PDF (the admin download route needs
+    an admin login, so the law page can't link visitors to that)."""
+    doc = gazette.get_document(doc_id)
+    if not doc or not doc.get("pdf_file_id"):
+        return "File not found", 404
+    grid_out = gazette.get_pdf_file(doc["pdf_file_id"])
+    if grid_out is None:
+        return "File not found", 404
+    from werkzeug.utils import secure_filename
+    response = send_file(
+        io.BytesIO(grid_out.read()),
+        mimetype="application/pdf",
+        as_attachment=False,
+        download_name=secure_filename(doc.get("pdf_filename") or "") or "law.pdf",
+    )
+    # A PDF is shown inline, but it may never run scripts against this site.
+    response.headers["Content-Security-Policy"] = "sandbox"
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
 
 
 @app.route("/terms")
@@ -1099,11 +975,9 @@ def payment_callback():
 def health():
     return jsonify({
         "status": "ok",
-        "gemini_configured": client is not None,
+        **ai.status(),
         "db_configured": db.db is not None,
         "strict_gazette_only": STRICT_GAZETTE_ONLY,
-        "fallback_chain": FALLBACK_MODELS,
-        "active_model": FALLBACK_MODELS[_get_active_model_index()],
         "active_chats": len(_active_chats),
     })
 

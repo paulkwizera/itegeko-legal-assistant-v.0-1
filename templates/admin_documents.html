@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Gazette Documents — Itegeko Admin</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_version('css/style.css') }}">
+    <meta name="theme-color" content="#faf9f5">
+    <script src="{{ url_for('static', filename='js/theme.js') }}?v={{ asset_version('js/theme.js') }}"></script>
 </head>
 <body class="admin-body">
     <div class="admin-wrap">
@@ -22,9 +24,18 @@
         {% endwith %}
 
         <div class="admin-card">
-            <div class="admin-card-title">Add or replace a document</div>
-            <p class="admin-hint">To <strong>add</strong> a new document, use a title that doesn't exist yet. To <strong>replace</strong> an existing one (new PDF, refreshed text), enter its exact existing title and switch mode to Update.</p>
-            <form method="POST" action="{{ url_for('admin.upload_document') }}" enctype="multipart/form-data" class="admin-form">
+            <div class="admin-card-title">Starter library</div>
+            <p class="admin-hint">Adds plain-language summaries of {{ starter_count }} of Rwanda's main laws (Constitution, Penal Code, criminal and civil procedure, family, land, labour, companies, contracts, tax, data protection and more), each linking to the official text. Safe to run again: laws already in the library are skipped, and nothing you uploaded is changed.</p>
+            <form method="POST" action="{{ url_for('admin.import_starter_library') }}" class="admin-actions-row">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="admin-secondary-btn">Import starter library</button>
+            </form>
+        </div>
+
+        <div class="admin-card">
+            <div class="admin-card-title">Add or replace a law</div>
+            <p class="admin-hint">To <strong>add</strong> a law, use a title that doesn't exist yet. To <strong>replace</strong> one (e.g. swap a summary for the official PDF), enter its exact title and choose "Update existing".</p>
+            <form method="POST" action="{{ url_for('admin.upload_document') }}" enctype="multipart/form-data" class="admin-form" id="lawForm">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <label>Mode
                     <select name="mode">
@@ -33,15 +44,16 @@
                     </select>
                 </label>
                 <label>Title (exact match is used to find/replace existing entries)
-                    <input type="text" name="title" required placeholder="Law N 016/2018 of 13/04/2018 governing labour in Rwanda">
+                    <input type="text" name="title" required maxlength="300" placeholder="Law N° 66/2018 of 30/08/2018 regulating labour in Rwanda">
                 </label>
-                <label>Act number (optional)
-                    <input type="text" name="act_number" placeholder="016/2018">
+                <label>Act number
+                    <input type="text" name="act_number" maxlength="120" placeholder="66/2018">
                 </label>
-                <label>Category (optional)
-                    <input type="text" name="category" placeholder="labour">
+                <label>Area of law
+                    <input type="text" name="category" maxlength="120" placeholder="labour" list="categoryList">
+                    <datalist id="categoryList">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
                 </label>
-                <label>Language (optional -- lets people filter for it in the Law Vault)
+                <label>Language
                     <select name="language">
                         <option value="">Not specified</option>
                         <option value="English">English</option>
@@ -49,31 +61,60 @@
                         <option value="Kinyarwanda">Kinyarwanda</option>
                     </select>
                 </label>
-                <label>Tags (comma-separated, optional)
-                    <input type="text" name="tags" placeholder="labour, employment, contracts">
+                <label>Tags (comma-separated)
+                    <input type="text" name="tags" maxlength="1500" placeholder="labour, employment, contracts">
                 </label>
-                <label>PDF file (max 30MB)
-                    <input type="file" name="pdf_file" accept="application/pdf" required>
+                <label>Official source link (https://…)
+                    <input type="url" name="source_url" maxlength="1000" placeholder="https://www.minijust.gov.rw/…">
                 </label>
-                <button type="submit" class="auth-submit">Upload</button>
+                <label>Official Gazette reference
+                    <input type="text" name="gazette_ref" maxlength="200" placeholder="Official Gazette n° Special of 06/09/2018">
+                </label>
+                <label>Status note
+                    <input type="text" name="status_note" maxlength="1000" placeholder="In force, as amended by Law N° 027/2023">
+                </label>
+
+                <fieldset>
+                    <legend>Content</legend>
+                    <label><input type="radio" name="source" value="pdf" checked> Upload a PDF</label>
+                    <label><input type="radio" name="source" value="text"> Paste text</label>
+                    <div id="pdfFields">
+                        <label>PDF file (max 30MB; only real PDF files are accepted)
+                            <input type="file" name="pdf_file" accept="application/pdf,.pdf">
+                        </label>
+                    </div>
+                    <div id="textFields" hidden>
+                        <label>This text is
+                            <select name="kind">
+                                <option value="official">The official text of the law</option>
+                                <option value="summary">A summary (readers are told to check the official source)</option>
+                            </select>
+                        </label>
+                        <label>Text
+                            <textarea name="text" rows="10" placeholder="Paste the text of the law here"></textarea>
+                        </label>
+                    </div>
+                </fieldset>
+                <button type="submit" class="auth-submit">Save</button>
             </form>
         </div>
 
         <div class="admin-card">
             <div class="admin-card-title">Currently in the database ({{ docs|length }})</div>
             {% if docs %}
+            <div class="admin-table-wrap">
             <table class="admin-table">
                 <thead>
-                    <tr><th>Title</th><th>Act</th><th>Category</th><th>Language</th><th>Updated</th><th>File</th><th></th></tr>
+                    <tr><th>Title</th><th>Type</th><th>Category</th><th>Language</th><th>Updated</th><th>File</th><th></th></tr>
                 </thead>
                 <tbody>
                     {% for d in docs %}
                     <tr>
-                        <td>{{ d.title }}</td>
-                        <td>{{ d.act_number or '—' }}</td>
+                        <td><a href="{{ url_for('read_law', doc_id=d._id|string) }}" class="admin-link">{{ d.title }}</a>{% if d.act_number %}<span class="admin-row-sub">{{ d.act_number }}</span>{% endif %}</td>
+                        <td>{{ 'Summary' if d.kind == 'summary' else 'Official' }}</td>
                         <td>{{ d.category or '—' }}</td>
                         <td>{{ d.language or '—' }}</td>
-                        <td>{{ d.updated_at.strftime('%Y-%m-%d %H:%M') if d.updated_at else '—' }}</td>
+                        <td>{{ d.updated_at.strftime('%Y-%m-%d %H:%M') if d.updated_at else '—' }}{% if d.updated_by %}<span class="admin-row-sub">{{ d.updated_by }}</span>{% endif %}</td>
                         <td>
                             {% if d.pdf_file_id %}
                             <a href="{{ url_for('admin.download_document', file_id=d.pdf_file_id) }}" class="admin-link">{{ d.pdf_filename or 'download' }}</a>
@@ -90,10 +131,25 @@
                     {% endfor %}
                 </tbody>
             </table>
+            </div>
             {% else %}
             <p class="admin-hint">No documents uploaded yet.</p>
             {% endif %}
         </div>
     </div>
+<script>
+    (function () {
+        const form = document.getElementById('lawForm');
+        const pdfFields = document.getElementById('pdfFields');
+        const textFields = document.getElementById('textFields');
+        function sync() {
+            const isText = form.querySelector('input[name="source"]:checked').value === 'text';
+            pdfFields.hidden = isText;
+            textFields.hidden = !isText;
+        }
+        form.querySelectorAll('input[name="source"]').forEach(r => r.addEventListener('change', sync));
+        sync();
+    })();
+</script>
 </body>
 </html>

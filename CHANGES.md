@@ -1,5 +1,48 @@
 # Itegeko — finalization changelog
 
+## December 2026: new look, Law Vault library, secure law uploads
+
+**Interface**
+- New calm, reading-first design: warm light theme by default, a dark theme
+  that follows the device setting, and a light/dark toggle in the toolbar
+  (saved per browser in `static/js/theme.js`). Answers and headings use a
+  serif font (Source Serif 4) for easier long reading.
+- All colours are now theme variables at the top of `static/css/style.css`;
+  the new design layer is appended at the end of the same file.
+- Composer: the text box sits on top with the attach and send buttons in a
+  row underneath. Toolbar: new-chat and theme buttons; on phones the
+  sidebar becomes a slide-in drawer and the toolbar shows the logo instead
+  of the status pill.
+- Checked at 390px phone width (no sideways scrolling) and on desktop.
+- Fixed: the phone menu button also showed on desktop.
+
+**Law Vault**
+- Starter library of 17 main Rwandan laws (`data/rwanda_laws.json`): the
+  Constitution, Penal Code, criminal and civil procedure, court
+  jurisdiction, persons and family, labour, land, companies, contracts,
+  investment, tax procedures, data protection, cyber crime, child
+  protection, anti-corruption and immigration. Each entry is a **summary**
+  clearly labelled as such, with a link to the official text.
+- Load it with the "Import starter library" button at `/admin/documents`,
+  or `python seed_laws.py`. Re-running it never duplicates or overwrites.
+- Vault: filter by area of law, "Summary"/"Official text" labels, and an
+  "Ask Itegeko about this law" button that fills in the question.
+- Fixed: the law page's PDF link pointed to an admin-only route, so
+  visitors got a 403. PDFs are now served at `/law/<id>/pdf`.
+
+**Adding laws yourself (admin only), and security**
+- `/admin/documents` accepts a PDF **or** pasted text, plus the official
+  source link, Gazette reference and status note. To swap a summary for
+  the official text, use "Update existing" with the same title.
+- Admin rights are re-checked in the database on every admin request, so
+  removing someone's admin flag takes effect at once.
+- Uploads must really be PDFs (file signature checked, not just the name);
+  file names are sanitised; links must be http(s) (blocks `javascript:`);
+  field lengths are capped; upload/delete/import are rate-limited and
+  logged with the admin's email (`created_by` / `updated_by`).
+- Public PDFs are sent with `Content-Security-Policy: sandbox`, so a PDF
+  can never run scripts on the site.
+
 Your Flask backend and architecture are unchanged: same app structure,
 same MongoDB collections, same Gemini integration, same Render deployment
 model. Nothing below removes or replaces existing functionality — this is

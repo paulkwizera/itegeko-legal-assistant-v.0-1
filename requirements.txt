@@ -1,5 +1,6 @@
 flask
 gunicorn
+anthropic
 google-genai
 google-auth
 python-dotenv

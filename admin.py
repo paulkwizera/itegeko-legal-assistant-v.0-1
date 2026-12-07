@@ -12,9 +12,11 @@ login time).
 import io
 import logging
 
-from flask import Blueprint, render_template, request, redirect, url_for, send_file, flash
+from flask import Blueprint, render_template, request, redirect, url_for, send_file, flash, session
+from werkzeug.utils import secure_filename
 
 import gazette
+from extensions import limiter
 import firms
 import auth_email
 from auth import admin_required
@@ -28,36 +30,66 @@ admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 @admin_required
 def list_documents():
     docs = gazette.list_documents()
-    return render_template("admin_documents.html", docs=docs)
+    try:
+        starter_count = len(gazette.load_starter_library())
+    except (OSError, ValueError):
+        starter_count = 0
+    return render_template("admin_documents.html", docs=docs, starter_count=starter_count,
+                           categories=gazette.list_categories())
+
+
+def _admin_identity():
+    return session.get("user_email") or session.get("user_id") or "admin"
 
 
 @admin_bp.route("/documents/upload", methods=["POST"])
 @admin_required
+@limiter.limit("30 per minute")
 def upload_document():
+    """Add or replace a law: either a PDF, or pasted text (the full text of
+    the law, or a summary that links to the official source)."""
     title = (request.form.get("title") or "").strip()
-    act_number = (request.form.get("act_number") or "").strip()
-    category = (request.form.get("category") or "").strip()
-    language = (request.form.get("language") or "").strip()
-    tags_raw = (request.form.get("tags") or "").strip()
-    tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
-    mode = request.form.get("mode", "create")  # "create" or "update"
-
-    file = request.files.get("pdf_file")
-    if not title or not file or file.filename == "":
-        flash("Title and a PDF file are required.", "error")
-        return redirect(url_for("admin.list_documents"))
-
-    file_bytes = file.read()
+    tags = [t.strip() for t in (request.form.get("tags") or "").split(",") if t.strip()]
+    mode = "update" if request.form.get("mode") == "update" else "create"
+    source = "text" if request.form.get("source") == "text" else "pdf"
+    meta = dict(
+        act_number=request.form.get("act_number", ""),
+        category=request.form.get("category", ""),
+        tags=tags,
+        language=request.form.get("language", ""),
+        source_url=request.form.get("source_url", ""),
+        gazette_ref=request.form.get("gazette_ref", ""),
+        status_note=request.form.get("status_note", ""),
+    )
+    who = _admin_identity()
 
     try:
-        if mode == "update":
-            gazette.update_pdf(title, file_bytes, file.filename, act_number, category, tags, language)
-            flash(f"Updated '{title}'.", "success")
+        if source == "text":
+            kind = "summary" if request.form.get("kind") == "summary" else "official"
+            gazette.store_text_entry(
+                title, request.form.get("text", ""), kind=kind, uploaded_by=who,
+                replace=(mode == "update"), **meta,
+            )
+            flash(f"{'Updated' if mode == 'update' else 'Added'} '{title}'.", "success")
         else:
-            gazette.store_pdf(file_bytes, file.filename, title, act_number, category, tags, language)
-            flash(f"Added '{title}'.", "success")
+            file = request.files.get("pdf_file")
+            if not file or not file.filename:
+                raise ValueError("Choose a PDF file to upload (or switch to \"Paste text\").")
+            filename = secure_filename(file.filename) or "document.pdf"
+            if not filename.lower().endswith(".pdf"):
+                filename += ".pdf"
+            file_bytes = file.read()
+            if mode == "update":
+                chars = gazette.update_pdf(title, file_bytes, filename, uploaded_by=who, **meta)
+            else:
+                chars = gazette.store_pdf(file_bytes, filename, title, uploaded_by=who, **meta)
+            flash(f"{'Updated' if mode == 'update' else 'Added'} '{title}'.", "success")
+            if chars == 0:
+                flash("No text could be read from that PDF (it may be a scanned image). It is stored and "
+                      "downloadable, but the AI and the vault search can't use it. Paste its text instead "
+                      "if you can.", "error")
     except ValueError as e:
-        logger.warning("Gazette upload rejected: %s", e)
+        logger.warning("Gazette upload rejected for %s: %s", who, e)
         flash(str(e), "error")
     except Exception:
         logger.exception("Gazette upload failed")
@@ -66,12 +98,30 @@ def upload_document():
     return redirect(url_for("admin.list_documents"))
 
 
+@admin_bp.route("/documents/import-starter", methods=["POST"])
+@admin_required
+@limiter.limit("5 per minute")
+def import_starter_library():
+    """Adds the summaries of Rwanda's main laws (data/rwanda_laws.json).
+    Safe to run again: existing titles are left untouched."""
+    try:
+        added, skipped = gazette.seed_starter_library(uploaded_by=_admin_identity())
+        flash(f"Starter library: added {added} law{'s' if added != 1 else ''}"
+              + (f", {skipped} already in the library." if skipped else "."), "success")
+    except Exception:
+        logger.exception("Starter library import failed")
+        flash("Import failed -- check the server logs for details.", "error")
+    return redirect(url_for("admin.list_documents"))
+
+
 @admin_bp.route("/documents/delete", methods=["POST"])
 @admin_required
+@limiter.limit("30 per minute")
 def delete_document():
     title = request.form.get("title", "")
-    if title:
-        gazette.delete_document(title)
+    if title and gazette.delete_document(title):
+        logger.info("Gazette document '%s' deleted by %s", title, _admin_identity())
+        flash(f"Deleted '{title}'.", "success")
     return redirect(url_for("admin.list_documents"))
 
 

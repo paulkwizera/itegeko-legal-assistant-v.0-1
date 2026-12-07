@@ -2,28 +2,38 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Law Vault — Itegeko</title>
-    <meta name="description" content="Search the Rwandan law library directly, in English, French, or Kinyarwanda.">
+    <meta name="description" content="Browse and search Rwanda's main laws: the Constitution, the Penal Code, labour, land, family, company law and more.">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_version('css/style.css') }}">
+    <meta name="theme-color" content="#faf9f5">
+    <script src="{{ url_for('static', filename='js/theme.js') }}?v={{ asset_version('js/theme.js') }}"></script>
 </head>
 <body class="account-body">
-    <div class="account-wrap wide">
+    <div class="account-wrap wide vault-wrap">
         <div class="account-header">
-            <div class="account-header-title">
-                <div class="logo-emblem">⚖</div>
-                <h1>Law Vault</h1>
+            <a href="{{ url_for('home') }}" class="topbar-brand" style="display:inline-flex" aria-label="Back to Itegeko">
+                <span class="logo-emblem" aria-hidden="true">⚖</span>Itegeko
+            </a>
+            <div class="admin-actions-row">
+                <button class="topbar-icon-btn theme-toggle" aria-label="Switch light or dark theme" title="Light / dark" onclick="toggleTheme()">
+                    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+                </button>
+                <a href="{{ url_for('home') }}" class="topbar-btn topbar-btn-ghost">Ask Itegeko</a>
             </div>
-            <a href="{{ url_for('home') }}" class="admin-back">← Back to Itegeko</a>
         </div>
 
-        <p class="lawyers-intro">Search the law library directly — every document Itegeko draws on to answer questions, in one place. Click any result to read the full text.</p>
+        <div class="vault-hero">
+            <h1>Law Vault</h1>
+            <p>Rwanda's main laws in one place: the Constitution, criminal and civil law, family, land, labour, business and more. Open any law to read it, or ask Itegeko a question about it.</p>
+        </div>
 
-        <div class="vault-search-bar">
-            <input type="search" id="vaultSearchInput" class="vault-search-input" placeholder="Search by title, article, or keyword" value="{{ query }}" autofocus>
-            <select id="vaultLangSelect" class="vault-lang-select">
+        <div class="vault-search-bar" role="search">
+            <input type="search" id="vaultSearchInput" class="vault-search-input" placeholder="Search by title, law number, or keyword" value="{{ query }}" aria-label="Search the law vault">
+            <select id="vaultLangSelect" class="vault-lang-select" aria-label="Language">
                 <option value="">All languages</option>
                 {% for lang in languages %}
                 <option value="{{ lang }}" {{ 'selected' if lang == language }}>{{ lang }}</option>
@@ -31,22 +41,31 @@
             </select>
         </div>
 
+        {% if categories %}
+        <div class="vault-filters" id="vaultFilters" role="group" aria-label="Filter by area of law">
+            <button type="button" class="vault-filter-chip {{ 'active' if not category }}" data-cat="">All areas</button>
+            {% for c in categories %}
+            <button type="button" class="vault-filter-chip {{ 'active' if c == category }}" data-cat="{{ c }}">{{ c }}</button>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <div class="vault-count" id="vaultCount" aria-live="polite">{{ results|length }} law{{ '' if results|length == 1 else 's' }}</div>
+
         <div id="vaultResults" class="vault-results">
-            {% if results %}
-                {% for r in results %}
-                <a href="{{ url_for('read_law', doc_id=r.id) }}" class="vault-result-card">
-                    <div class="vault-result-title">{{ r.title }}</div>
-                    <div class="vault-result-meta">
-                        {% if r.act_number %}<span>Act {{ r.act_number }}</span>{% endif %}
-                        {% if r.language %}<span class="vault-lang-badge">{{ r.language }}</span>{% endif %}
-                        {% if r.category %}<span>{{ r.category }}</span>{% endif %}
-                    </div>
-                    {% if r.snippet %}<p class="vault-result-snippet">{{ r.snippet }}</p>{% endif %}
-                </a>
-                {% endfor %}
+            {% for r in results %}
+            <a href="{{ url_for('read_law', doc_id=r.id) }}" class="vault-result-card">
+                <div class="vault-result-title">{{ r.title }}</div>
+                <div class="vault-result-meta">
+                    {% if r.kind == 'summary' %}<span class="vault-kind-badge">Summary</span>{% else %}<span class="vault-kind-badge official">Official text</span>{% endif %}
+                    {% if r.category %}<span class="vault-cat">{{ r.category }}</span>{% endif %}
+                    {% if r.language %}<span class="vault-lang-badge">{{ r.language }}</span>{% endif %}
+                </div>
+                {% if r.snippet %}<p class="vault-result-snippet">{{ r.snippet }}</p>{% endif %}
+            </a>
             {% else %}
-                <p class="admin-hint">{{ 'No results for that search.' if query else 'No documents in the library yet.' }}</p>
-            {% endif %}
+            <p class="admin-hint">{{ 'No laws match that search.' if query or category else 'The law library is empty for now.' }}</p>
+            {% endfor %}
         </div>
     </div>
 
@@ -54,24 +73,32 @@
     const vaultInput = document.getElementById('vaultSearchInput');
     const vaultLangSelect = document.getElementById('vaultLangSelect');
     const vaultResults = document.getElementById('vaultResults');
+    const vaultCount = document.getElementById('vaultCount');
+    const vaultFilters = document.getElementById('vaultFilters');
+    let vaultCategory = {{ category|tojson }};
     let vaultSearchTimer = null;
+    let vaultRequest = 0;
 
     function escapeHtml(s) {
-        return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    function renderVaultResults(results, hadQuery) {
+    function renderVaultResults(results, filtered) {
+        vaultCount.textContent = results.length + (results.length === 1 ? ' law' : ' laws');
         if (!results.length) {
-            vaultResults.innerHTML = `<p class="admin-hint">${hadQuery ? 'No results for that search.' : 'No documents in the library yet.'}</p>`;
+            vaultResults.innerHTML = `<p class="admin-hint">${filtered ? 'No laws match that search.' : 'The law library is empty for now.'}</p>`;
             return;
         }
         vaultResults.innerHTML = results.map(r => {
+            const kind = r.kind === 'summary'
+                ? '<span class="vault-kind-badge">Summary</span>'
+                : '<span class="vault-kind-badge official">Official text</span>';
             const meta = [
-                r.act_number ? `<span>Act ${escapeHtml(r.act_number)}</span>` : '',
+                kind,
+                r.category ? `<span class="vault-cat">${escapeHtml(r.category)}</span>` : '',
                 r.language ? `<span class="vault-lang-badge">${escapeHtml(r.language)}</span>` : '',
-                r.category ? `<span>${escapeHtml(r.category)}</span>` : '',
             ].join('');
-            return `<a href="/law/${r.id}" class="vault-result-card">
+            return `<a href="/law/${encodeURIComponent(r.id)}" class="vault-result-card">
                 <div class="vault-result-title">${escapeHtml(r.title || 'Untitled')}</div>
                 <div class="vault-result-meta">${meta}</div>
                 ${r.snippet ? `<p class="vault-result-snippet">${escapeHtml(r.snippet)}</p>` : ''}
@@ -85,19 +112,31 @@
         const params = new URLSearchParams();
         if (q) params.set('q', q);
         if (lang) params.set('lang', lang);
+        if (vaultCategory) params.set('cat', vaultCategory);
         history.replaceState(null, '', '/vault' + (params.toString() ? '?' + params.toString() : ''));
+        const requestId = ++vaultRequest;
         try {
             const res = await fetch('/api/vault/search?' + params.toString());
             const data = await res.json();
-            renderVaultResults(data.results || [], !!q);
-        } catch (err) { /* leave current results showing */ }
+            if (requestId !== vaultRequest) return; // a newer search already started
+            renderVaultResults(data.results || [], !!(q || lang || vaultCategory));
+        } catch (err) { /* keep the current results */ }
     }
 
     vaultInput.addEventListener('input', () => {
         clearTimeout(vaultSearchTimer);
-        vaultSearchTimer = setTimeout(runVaultSearch, 300);
+        vaultSearchTimer = setTimeout(runVaultSearch, 250);
     });
     vaultLangSelect.addEventListener('change', runVaultSearch);
+    if (vaultFilters) {
+        vaultFilters.addEventListener('click', (e) => {
+            const chip = e.target.closest('.vault-filter-chip');
+            if (!chip) return;
+            vaultCategory = chip.dataset.cat;
+            vaultFilters.querySelectorAll('.vault-filter-chip').forEach(c => c.classList.toggle('active', c === chip));
+            runVaultSearch();
+        });
+    }
 </script>
 </body>
 </html>

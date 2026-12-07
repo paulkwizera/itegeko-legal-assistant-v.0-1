@@ -2,20 +2,22 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{{ doc.title if doc else 'Not found' }} — Itegeko</title>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_version('css/style.css') }}">
+    <meta name="theme-color" content="#faf9f5">
+    <script src="{{ url_for('static', filename='js/theme.js') }}?v={{ asset_version('js/theme.js') }}"></script>
 </head>
 <body class="account-body">
     <div class="account-wrap wide">
         <div class="account-header">
-            <div class="account-header-title">
-                <div class="logo-emblem">⚖</div>
-                <h1>{{ 'Not found' if not doc else 'Reading' }}</h1>
-            </div>
-            <a href="{{ url_for('vault') }}" class="admin-back">← Back to Law Vault</a>
+            <a href="{{ url_for('vault') }}" class="admin-back">← Law Vault</a>
+            <button class="topbar-icon-btn theme-toggle" aria-label="Switch light or dark theme" title="Light / dark" onclick="toggleTheme()">
+                <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            </button>
         </div>
 
         {% if not doc %}
@@ -23,19 +25,35 @@
             <p class="auth-error" style="margin:0;">That document isn't in the library (it may have been removed).</p>
         </div>
         {% else %}
-        <div class="account-card law-read-card">
-            <div class="law-read-title">{{ doc.title }}</div>
+        <article class="account-card law-read-card">
+            <h1 class="law-read-title">{{ doc.title }}</h1>
             <div class="vault-result-meta">
-                {% if doc.act_number %}<span>Act {{ doc.act_number }}</span>{% endif %}
+                {% if doc.kind == 'summary' %}<span class="vault-kind-badge">Summary</span>{% else %}<span class="vault-kind-badge official">Official text</span>{% endif %}
+                {% if doc.category %}<span class="vault-cat">{{ doc.category }}</span>{% endif %}
                 {% if doc.language %}<span class="vault-lang-badge">{{ doc.language }}</span>{% endif %}
-                {% if doc.category %}<span>{{ doc.category }}</span>{% endif %}
-                {% if doc.updated_at %}<span>Updated {{ doc.updated_at.strftime('%Y-%m-%d') }}</span>{% endif %}
+                {% if doc.gazette_ref %}<span>{{ doc.gazette_ref }}</span>{% endif %}
+                {% if doc.updated_at %}<span>Updated {{ doc.updated_at.strftime('%d %b %Y') }}</span>{% endif %}
             </div>
-            {% if doc.pdf_file_id %}
-            <a href="{{ url_for('admin.download_document', file_id=doc.pdf_file_id) }}" class="admin-link law-read-pdf-link">Download the original PDF</a>
+
+            {% if doc.kind == 'summary' %}
+            <div class="law-notice"><strong>This is a summary, not the official text.</strong> It explains what the law covers so you can find your way around. Before relying on it, read the official text{% if doc.source_url %} at the link below{% endif %}, or ask a licensed advocate.</div>
             {% endif %}
-            <div class="law-read-text">{{ doc.full_text or 'No extracted text is available for this document.' }}</div>
-        </div>
+            {% if doc.status_note %}
+            <div class="law-notice"><strong>Status:</strong> {{ doc.status_note }}</div>
+            {% endif %}
+
+            <div class="law-read-actions">
+                <a href="{{ url_for('home') }}?ask={{ ('Explain ' ~ doc.title)|urlencode }}" class="law-read-btn primary">Ask Itegeko about this law</a>
+                {% if doc.pdf_file_id %}
+                <a href="{{ url_for('law_pdf', doc_id=doc._id|string) }}" class="law-read-btn" target="_blank" rel="noopener">Open the original PDF</a>
+                {% endif %}
+                {% if doc.source_url %}
+                <a href="{{ doc.source_url }}" class="law-read-btn" target="_blank" rel="noopener noreferrer nofollow">Official source ↗</a>
+                {% endif %}
+            </div>
+
+            <div class="law-read-text">{{ doc.full_text or 'No text is available for this document yet.' }}</div>
+        </article>
         {% endif %}
     </div>
 </body>
